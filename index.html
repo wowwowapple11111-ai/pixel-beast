@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>像素獸對打機</title>
+<meta name="claude:search" content="像素獸對打機是復古掌機風的電子寵物網頁遊戲。可以餵食、清理、訓練原創像素怪獸，看牠隨現實時間進化，並和電腦對戰；怪獸不會死亡。">
+<style>
+/* ===== 外觀：想換顏色改這裡 ===== */
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);
+  --bg:#e8e6f0;--shell:#6b4fa3;--lcd:#f0f4d8;--ink:#22301f;--btn:#ffd23f;--btnink:#33240a;--text:#261f36;--title:#fff}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#17131f;--shell:#4d377a;--lcd:#d5dab8;--text:#ebe7f5}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#17131f;--shell:#4d377a;--lcd:#d5dab8;--text:#ebe7f5}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;padding:16px;background:var(--bg);color:var(--text);font-family:system-ui,"Noto Sans TC",sans-serif}
+main{max-width:360px;margin:auto;padding:18px 18px 34px;background:var(--shell);border-radius:40px 40px 45% 45%/40px 40px 70px 70px}
+h1{margin:0 0 12px;text-align:center;font-size:1.2rem;letter-spacing:.2em;color:var(--title)}
+.lcd{background:var(--lcd);color:var(--ink);border:8px solid var(--ink);border-radius:14px;padding:10px;text-align:center;font-weight:700;font-size:.9rem}
+canvas{display:block;width:100%;image-rendering:pixelated}
+#msg{min-height:3em;padding:6px 0}
+.keys{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px}
+button{font:inherit;font-weight:700;padding:12px;border:0;border-radius:99px;background:var(--btn);color:var(--btnink);box-shadow:0 4px 0 #0005;cursor:pointer}
+button:active{transform:translateY(3px);box-shadow:none}
+button:disabled{opacity:.45}
+.small{display:flex;gap:8px;justify-content:center;margin-top:16px}
+.small button{font-size:.75rem;padding:6px 12px}
+</style>
+</head>
+<body>
+<main>
+  <h1>像素獸對打機</h1>
+  <div class="lcd">
+    <div id="name"></div>
+    <canvas id="screen" width="30" height="12"></canvas>
+    <div id="msg" aria-live="polite"></div>
+    <div id="stats"></div>
+  </div>
+  <div class="keys">
+    <button id="feed">🍙 餵食</button>
+    <button id="train">🥊 訓練</button>
+    <button id="clean">🧹 清理</button>
+    <button id="fight">⚔️ 對戰</button>
+  </div>
+  <div class="small">
+    <button id="skip">快轉 6 小時（測試用）</button>
+    <button id="reset">重新養</button>
+  </div>
+  <div class="small"><button id="login" disabled>用 Google 登入</button></div>
+  <p id="cloud" style="margin:10px 0 0;text-align:center;color:var(--title);font-size:.75rem">雲端功能未啟動（單機模式）</p>
+</main>
+<script>
+// ===== 設定區：想調整遊戲，先改這裡 =====
+const TEST_MODE = true;    // 正式公開前改成 false，快轉按鈕就會消失
+const FOOD_PER_HOUR = 12;  // 每小時飽足下降多少（滿分 100）
+const MOOD_PER_HOUR = 8;   // 每小時心情下降多少
+const POOP_HOURS = 3;      // 幾小時大便一次
+
+// ===== 怪獸圖鑑：# 是黑點，. 是空白 =====
+// hours：出生滿幾小時後進化；next：進化成誰
+// 調色盤：左邊是代號，右邊是顏色（. 代表透明）
+const PALETTE = {"W":"#f8f0d8","k":"#585860","S":"#787890","Y":"#f8f0a0","O":"#c86018","N":"#704828","t":"#f8c8a0","T":"#d89870","l":"#b8e890","C":"#48a8a0","i":"#b0d0f8","I":"#283878","V":"#684088","e":"#d0a8e8","m":"#782030","q":"#f8c0d0","d":"#c8a020","#":"#303030","w":"#f8f8f8","s":"#b8b8c8","r":"#e85040","R":"#a83028","o":"#f89030","y":"#f8d030","n":"#b08050","g":"#78c850","G":"#488830","c":"#98d8d8","b":"#6890f0","B":"#3858b0","v":"#a060c0","p":"#f090b0","P":"#c05878"};
+const MONSTERS = {
+  egg:{name:"靜靜蛋",level:0,hours:1/60,next:()=>"baby",art:[
+    "..........",
+    "....##....",
+    "...#ww#...",
+    "..#wwww#..",
+    "..#wggw#..",
+    ".#wwggww#.",
+    ".#wwwwww#.",
+    ".#ggwwgw#.",
+    "..#wwwww#.",
+    "...#####.."]},
+  baby:{name:"啾啾",level:1,hours:1,next:()=>"kid",art:[
+    "................................",
+    ".......................#........",
+    "......................###.......",
+    "......................#rr#......",
+    ".....................#mrRN......",
+    ".....................#mryy#.....",
+    ".....................#mOyyO#....",
+    "............#......#..#NydO#....",
+    "...........mO#....#Om##RR##.....",
+    "...........mO#....#Om#RON#......",
+    "...........mO######OmRON##......",
+    "...........mOO#OO#OOmRON#.......",
+    ".......###.mOOOOOOOOmRm##.......",
+    ".....##NN#.mOOOOOOOOmRmNN##.....",
+    "....#ROOR#motoOOOOOtom#NOOR#....",
+    "...#RSbbSmmTWsOOOOCiTmmSbbSR#...",
+    "..#RSbbbSRmOO#OOOO#OOmRSbbbSO#..",
+    "..#ObbbbbSRNOOOOOOOONRSbbbbbO#..",
+    ".#RObbbbbbkmOOOOOOOOmkbbbbbbOR#.",
+    ".#ObbbbbbbkRROOOOOORRkbbbbbbbb#.",
+    ".#m#bbbbbBmORmOOOORROmbbbbbb#m#.",
+    "...#bbbbbkOOmmmmmmmmOOkCbbbb#...",
+    "........#Nnm#ORmmROmmnN#........",
+    "........NNk##OOOOOOm#kNm........",
+    ".......#mRRRmOooooOmRRRm#.......",
+    ".......#mOOR#OottoOmROOm#.......",
+    "........NOOONOtYYtOmOOON........",
+    "........#NooO#nTTn#OooN#........",
+    ".........kTnS######SnTk.........",
+    "..........###......###..........",
+    "................................",
+    "................................"]},
+  kid:{name:"角角獸",level:2,hours:24,next:p=>p.power>=20?"king":"cloud",art:[
+    "....#.....",
+    "...#y#....",
+    "..##y###..",
+    ".#gggggg#.",
+    ".#g#gg#g#.",
+    ".#gggggg#.",
+    ".#gg##gg#.",
+    "..#wwww#.#",
+    "..#wwww##.",
+    "..##..###."]},
+  king:{name:"噴火龍",level:3,art:[
+    "................................................................",
+    "................................................................",
+    "................................................................",
+    "............................................####................",
+    "............................................####................",
+    "............................................##RRm#..............",
+    "............................................##Rrm#..............",
+    "..........................................##RRrrm#..............",
+    "..........................................##rrrrm#..............",
+    "..........................................##rrroOON#............",
+    "..........................................##rrooooN#............",
+    "..........................................##rrooyydON#..........",
+    "..........................................##rrooyyyoN##.........",
+    "........................#.............#...##mmdyyyyoN##.........",
+    ".......................##S............##....##yyyyyoN##.........",
+    ".......................mmk............mN....##dyddOON#..........",
+    ".....................##OO###.......k##OO##..##OO####............",
+    ".....................##OO###.......k##OO##..##OO####............",
+    ".....................##OO###.......k##OO####OOOO##..............",
+    ".....................##OO###.......###OO####OOOO##..............",
+    ".....................##OO#############OO##rrOO####..............",
+    ".....................##OO#############OO##rrOO####..............",
+    ".....................##OOOON#NOOON#mOOOO##rrOO##................",
+    ".....................##OOOON#NOOON#mOOOO##rrOO##................",
+    "...............####..##OOOOOOOOOOOOOOOOO##rr####................",
+    "...............####..##OOOOOOOOOOOOOOOOO##rr####................",
+    "...........####OO##..##OOOOOOOOOOOOOOOOO##rr##OON###............",
+    "...........####OO##..##OOOOOOOOOOOOOOOOO##rr##OO####............",
+    ".........#NOOOOOO####OOtWoOOOOOOOOOOOoWtOO####OOOOOON#..........",
+    "........##mOOOOOO####OOwwoOOOOOOOOOOOowwOO####OOOOOON##.........",
+    ".......#NOnCCCCCCRR##OOwwsCnOOOOOOOoCswwOO##RRSCCCCCnON##.......",
+    "......##NOnbbbbbbrr##OOwwcbTOOOOOOOnbbwwOO##rrbbbbbbTON##.......",
+    ".....#NRnSCbbbbbbrr##OOTTkINOOOOOOOOIkTTOO##rrbbbbbbCSnRN#......",
+    "....##NOTbbbbbbbbrr##OOOO##NOOOOOOOO##OOOO##rrbbbbbbbbTOR##.....",
+    "....##NOTbbbbbbbbSSmmNNOORNOOOOOOOOONNOONNmmSSbbbbbbbbTOR##.....",
+    "....##NOTbbbbbbbbbbrr##OOOOOOOOOOOOOOOOO##rrbbbbbbbbbbTOR##.....",
+    "....#mOOTbbbbbbbbbbnn##OOOOOOOOOOOOOOOOO##nnbbbbbbbbbbTOOmN.....",
+    "..##ROOOTbbbbbbbbbbbb##rrOOOOOOOOOOOOOrr##bbbbbbbbbbbbTOOOO##...",
+    "..##ROonSbbbbbbbbbbCC##RROOOOOOOOOOOOORR##CCbbbbbbbbbbCnoOO##...",
+    "..##ROSbbbbbbbbbbbb##rr##OrOOOOOOOOOrO##rr##bbbbbbbbbbbbCOO##...",
+    "..##NOSCbbbbbbbbbbb##Or##ROOOOOOOOOOOR##rr##bbbbbbbbbbbCSOR##...",
+    "..######Ibbbbbbbbbb##OOrr##mrrrrrrrR##rrOO##bbbbbbbbbbI######...",
+    "..######kbbbbbbbbbb##OOOr##mrrrrrrrR##rOOO##bbbbbbbbbbB######...",
+    "...........bbbb..##OOOO##Orm#######mrO##OOOO##..bbbb............",
+    "...........bbbb..##OOOO##Orm#######mrO##OOOO##..bbbb............",
+    ".................##ww####OOOrrrrrrrOOO####ww##..................",
+    ".................##ww####OOOrrrrrrrOOO####ww##..................",
+    "...............##OO##OO##OOOOOOOOOOOOO##OO##OO##................",
+    "...............##rr##rr##OOOOOOOOOOOOO##rr##rr##................",
+    "...............##rrOOrr##OOOOoyyyoOOOO##rrOOrr##................",
+    "...............##rrrrrr##OOOOoYYYoOOOO##rrrrrr##................",
+    "...............##OOOOOO##OOoytYYYtyoOO##OOOOOO##................",
+    "...............##OOOOOO##OOoYYYYYYYyOO##OOOOOO##................",
+    "...............#kNNOOOORRNNnYYYYYYYTNNRROOOONN##................",
+    ".................##OOOOOO##nYYYYYYYn##rrOOOO##..................",
+    ".................##TtOOTt###nnnnnnnN##tTOOtt##..................",
+    ".................##wwoOww#############wwOOww##..................",
+    ".................##ssORSsk############sSRRss##..................",
+    "...................######S............######....................",
+    "...................######.............######....................",
+    "................................................................",
+    "................................................................",
+    "................................................................",
+    "................................................................"]},
+  cloud:{name:"雲綿獸",level:3,art:[
+    "...##.....",
+    "..#ww#.##.",
+    ".#wwww#cc#",
+    "#wwwwwwww#",
+    "#w#wwww#w#",
+    "#wwwppwww#",
+    "###cccc###",
+    ".#cccccc#.",
+    "..######..",
+    "..#....#.."]}
+};
+const POOP = [".n.","nnn","nnn"];
+
+// ===== 存檔（存在這台裝置的瀏覽器裡） =====
+const KEY = "pixelbeast-save-v1";
+function newPet(){
+  const now = Date.now();
+  return {id:"egg",born:now,last:now,cleaned:now,food:80,mood:80,power:0,wins:0};
+}
+let pet = newPet();
+try { Object.assign(pet, JSON.parse(localStorage.getItem(KEY))); } catch(e) {}
+function save(){ try { localStorage.setItem(KEY, JSON.stringify(pet)); } catch(e) {} }
+
+const $ = id => document.getElementById(id);
+const ctx = $("screen").getContext("2d");
+let busy = false, meter = null, enemy = null, frame = 0, confirmReset = false;
+
+const say = text => $("msg").textContent = text;
+const up = (value, add) => Math.max(0, Math.min(100, value + add));
+const poops = () => pet.id === "egg" ? 0 : Math.min(3, Math.floor((Date.now() - pet.cleaned) / (POOP_HOURS * 3600000)));
+
+// ===== 依現實時間更新（最低到 0，不會死） =====
+function update(){
+  const now = Date.now(), hours = (now - pet.last) / 3600000;
+  pet.last = now;
+  if (pet.id === "egg") pet.cleaned = now;
+  else {
+    pet.food = up(pet.food, -hours * FOOD_PER_HOUR);
+    pet.mood = up(pet.mood, -hours * MOOD_PER_HOUR * (poops() ? 2 : 1));
+  }
+  let m = MONSTERS[pet.id];
+  while (!busy && m.next && (now - pet.born) / 3600000 >= m.hours) {
+    pet.id = m.next(pet);
+    m = MONSTERS[pet.id];
+    say("✨ 進化成「" + m.name + "」！");
+  }
+  save();
+  draw();
+}
+
+// ===== 畫面 =====
+// 畫一張圖：x,y 是位置，dot 是每一點放大幾倍
+function sprite(art, x, y, dot = 1){
+  art.forEach((row, j) => [...row].forEach((c, i) => {
+    if (c === ".") return;
+    ctx.fillStyle = PALETTE[c] || PALETTE["#"];
+    ctx.fillRect(x + i * dot, y + j * dot, dot, dot);
+  }));
+}
+function draw(){
+  const m = MONSTERS[pet.id];
+  const bar = v => "■".repeat(Math.ceil(v / 20)).padEnd(5, "□");
+  // 畫布大小跟著圖的格子數自動調整
+  const n = Math.max(m.art.length, enemy ? enemy.art.length : 0);
+  const k = Math.max(1, Math.round(n / 10));
+  const canvas = $("screen");
+  canvas.width = n * 3;
+  canvas.height = n + 2 * k;
+  const top = art => k + n - art.length;   // 讓大小不同的怪獸腳底對齊
+  if (enemy) {
+    sprite(m.art, 2 * k, top(m.art) + (frame - 1) * k + k);
+    sprite(enemy.art, canvas.width - 2 * k - enemy.art.length, top(enemy.art) - frame * k);
+  } else {
+    sprite(m.art, Math.round((canvas.width - n) / 2) + frame * k, k);
+    for (let i = 0; i < poops(); i++) sprite(POOP, canvas.width - 4 * k, canvas.height - (3 + i * 4) * k, k);
+  }
+  $("name").textContent = m.name + "　勝場 " + pet.wins;
+  $("stats").textContent = `飽足 ${bar(pet.food)}　心情 ${bar(pet.mood)}　力量 ${pet.power}`;
+  ["feed","train","clean","fight"].forEach(id =>
+    $(id).disabled = pet.id === "egg" || (busy && !(id === "train" && meter)));
+  $("skip").disabled = $("reset").disabled = busy;
+}
+
+// ===== 按鈕功能 =====
+$("feed").onclick = () => {
+  if (pet.food >= 95) return say("吃不下了！");
+  pet.food = up(pet.food, 25);
+  say("好吃！");
+  update();
+};
+
+$("clean").onclick = () => {
+  if (!poops()) return say("現在很乾淨喔");
+  pet.cleaned = Date.now();
+  pet.mood = up(pet.mood, 15);
+  say("掃乾淨了！");
+  update();
+};
+
+// 訓練：力量槽快滿（8 格以上）時按停
+let level = 0;
+$("train").onclick = () => {
+  if (!meter) {
+    if (pet.food < 20) return say("太餓了，先餵食");
+    let step = 1;
+    level = 0;
+    busy = true;
+    meter = setInterval(() => {
+      level += step;
+      if (level % 10 === 0) step = -step;
+      say("▮".repeat(level) + "▯".repeat(10 - level));
+    }, 90);
+    $("train").textContent = "✋ 停！";
+  } else {
+    clearInterval(meter);
+    meter = null;
+    busy = false;
+    const good = level >= 8;
+    pet.power += good ? 2 : 1;
+    pet.food = up(pet.food, -10);
+    say(good ? "漂亮一擊！力量＋2" : "有練到，力量＋1");
+    $("train").textContent = "🥊 訓練";
+  }
+  update();
+};
+
+// 對戰：雙方各 3 滴血，力量越高越容易打中
+$("fight").onclick = () => {
+  if (pet.food < 20) return say("太餓了，先餵食");
+  const m = MONSTERS[pet.id];
+  const foes = Object.values(MONSTERS).filter(x => x.level === m.level);
+  enemy = foes[Math.floor(Math.random() * foes.length)];
+  const mine = m.level * 5 + pet.power + 5;
+  const theirs = m.level * 5 + pet.wins + 8;
+  let myHp = 3, foeHp = 3;
+  busy = true;
+  pet.food = up(pet.food, -10);
+  say("野生的「" + enemy.name + "」出現了！");
+  update();
+  const timer = setInterval(() => {
+    if (Math.random() < mine / (mine + theirs)) say("命中！對手剩 " + --foeHp + " 滴血");
+    else say("被打到了！自己剩 " + --myHp + " 滴血");
+    if (myHp && foeHp) return;
+    clearInterval(timer);
+    if (myHp) { pet.wins++; pet.mood = up(pet.mood, 20); }
+    say(myHp ? "🏆 你贏了！" : "輸了…多訓練再挑戰");
+    busy = false;
+    enemy = null;
+    update();
+    window.petChanged?.();   // 對戰結果存到雲端
+  }, 900);
+};
+
+$("skip").hidden = !TEST_MODE;
+$("skip").onclick = () => {
+  ["born","last","cleaned"].forEach(key => pet[key] -= 6 * 3600000);
+  say("過了 6 小時");
+  update();
+};
+
+// 重新養：要按兩次，避免誤刪
+$("reset").onclick = () => {
+  if (!confirmReset) {
+    confirmReset = true;
+    $("reset").textContent = "再按一次就刪除";
+    setTimeout(() => { confirmReset = false; $("reset").textContent = "重新養"; }, 3000);
+    return;
+  }
+  pet = newPet();
+  confirmReset = false;
+  $("reset").textContent = "重新養";
+  say("新的蛋來了，約 1 分鐘孵化");
+  update();
+};
+
+say(pet.id === "egg" ? "蛋約 1 分鐘後孵化" : "歡迎回來！");
+update();
+setInterval(() => { frame = 1 - frame; update(); }, 1000);
+</script>
+<script src="firebase-config.js"></script>
+<script type="module" src="cloud.js"></script>
+</body>
+</html>
